@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
@@ -16,7 +15,6 @@ import android.os.*
 import android.util.DisplayMetrics
 import android.view.*
 import android.widget.TextView
-import android.widget.Toast
 import kotlin.math.hypot
 
 class OverlayService : Service() {
@@ -24,19 +22,8 @@ class OverlayService : Service() {
     private var projection: MediaProjection? = null
     private var reader: ImageReader? = null
     private var button: View? = null
-    private var motion: View? = null
-    private var auto = false
+    private var overlay: View? = null
     private var busy = false
-    private var armed = false
-    private var stableSince = 0L
-    private var lastThumb: IntArray? = null
-    private val poll = object : Runnable {
-        override fun run() {
-            if (!auto) return
-            if (!busy && motion == null) check()
-            handler.postDelayed(this, 400)
-        }
-    }
     private val handler = Handler(Looper.getMainLooper())
     private var sw = 0
     private var sh = 0
@@ -89,16 +76,14 @@ class OverlayService : Service() {
             gravity = Gravity.TOP or Gravity.START; x = sw - size - (8 * dens).toInt(); y = sh / 3
         }
         var sx = 0f; var sy = 0f; var ox = 0; var oy = 0; var moved = false
-        var held = false
-        val hold = Runnable { held = true; toggleAuto() }
         b.setOnTouchListener { _, e ->
             when (e.action) {
-                MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = lp.x; oy = lp.y; moved = false; held = false; handler.postDelayed(hold, 600) }
+                MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = lp.x; oy = lp.y; moved = false }
                 MotionEvent.ACTION_MOVE -> {
-                    if (hypot(e.rawX - sx, e.rawY - sy) > 15 * dens) { moved = true; handler.removeCallbacks(hold) }
+                    if (hypot(e.rawX - sx, e.rawY - sy) > 15 * dens) moved = true
                     if (moved) { lp.x = ox + (e.rawX - sx).toInt(); lp.y = oy + (e.rawY - sy).toInt(); wm.updateViewLayout(b, lp) }
                 }
-                MotionEvent.ACTION_UP -> { handler.removeCallbacks(hold); if (!moved && !held) capture() }
+                MotionEvent.ACTION_UP -> if (!moved) capture()
             }
             true
         }
@@ -113,47 +98,8 @@ class OverlayService : Service() {
         handler.postDelayed({
             val bmp = grab()
             if (bmp == null) { busy = false; button?.visibility = View.VISIBLE; return@postDelayed }
-            showMotion(bmp)
+            addOverlay(MotionView(this, bmp) { closeOverlay() })
         }, 250)
-    }
-
-    /** Liga/desliga o modo automático: anima quando a tela para de se mover. */
-    private fun toggleAuto() {
-        auto = !auto
-        lastThumb = null; stableSince = 0L; armed = auto
-        ((button as? TextView)?.background as? GradientDrawable)?.setColor(if (auto) 0xE62E9E5B.toInt() else 0xE6D6336C.toInt())
-        (button as? TextView)?.text = if (auto) "🔁" else "✨"
-        Toast.makeText(this, if (auto) "Modo automático ligado" else "Modo automático desligado", Toast.LENGTH_SHORT).show()
-        handler.removeCallbacks(poll)
-        if (auto) handler.postDelayed(poll, 400)
-    }
-
-    private fun thumb(): IntArray? {
-        val full = grab() ?: return null
-        val s = Bitmap.createScaledBitmap(full, 36, 64, true)
-        val px = IntArray(36 * 64)
-        s.getPixels(px, 0, 36, 0, 0, 36, 64)
-        return IntArray(px.size) { (Color.red(px[it]) * 3 + Color.green(px[it]) * 6 + Color.blue(px[it])) / 10 }
-    }
-
-    private fun check() {
-        val th = thumb()
-        val prev = lastThumb
-        var diff = 0f
-        if (th != null) {
-            if (prev != null) {
-                var sum = 0L
-                for (i in th.indices) sum += kotlin.math.abs(th[i] - prev[i])
-                diff = sum.toFloat() / th.size
-            }
-            lastThumb = th
-        }
-        val now = SystemClock.uptimeMillis()
-        if (diff > 6f) { armed = true; stableSince = 0L }
-        else if (armed) {
-            if (stableSince == 0L) stableSince = now
-            else if (now - stableSince > 800) { armed = false; stableSince = 0L; capture() }
-        }
     }
 
     private fun grab(): Bitmap? {
@@ -165,23 +111,24 @@ class OverlayService : Service() {
         return Bitmap.createBitmap(full, 0, 0, sw, sh)
     }
 
-    private fun showMotion(bmp: Bitmap) {
-        val v = MotionView(this, bmp) {
-            motion?.let { wm.removeView(it) }; motion = null
-            button?.visibility = View.VISIBLE
-            busy = false; lastThumb = null; armed = false; stableSince = 0L
-        }
+    private fun addOverlay(v: View) {
         val lp = WindowManager.LayoutParams(sw, sh, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START }
-        motion = v
+        overlay = v
         wm.addView(v, lp)
     }
 
+    private fun closeOverlay() {
+        overlay?.let { wm.removeView(it) }
+        overlay = null
+        button?.visibility = View.VISIBLE
+        busy = false
+    }
+
     override fun onDestroy() {
-        auto = false
         handler.removeCallbacksAndMessages(null)
-        motion?.let { wm.removeView(it) }
+        overlay?.let { wm.removeView(it) }
         button?.let { wm.removeView(it) }
         reader?.close(); projection?.stop()
         super.onDestroy()
