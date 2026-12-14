@@ -8,7 +8,7 @@ import android.view.View
 import kotlin.math.*
 import kotlin.random.Random
 
-/** Mostra o print animado: camada de traço separada do papel (profundidade), vento, respiração, chuva e brilhos. */
+/** Efeito "motion comic" de luta: golpes com zoom, tremor e flash, traço vibrando e linhas de velocidade. */
 class MotionView(ctx: Context, shot: Bitmap, private val onClose: () -> Unit) : View(ctx) {
     private val paper: Bitmap
     private val ink: Bitmap
@@ -21,13 +21,16 @@ class MotionView(ctx: Context, shot: Bitmap, private val onClose: () -> Unit) : 
     private var ptrX: Float? = null
     private var ptrY = 0f
 
-    // 0 vento, 1 chuva, 2 respiração, 3 brilhos, 4 velocidade, 5 relâmpago
-    private val names = listOf("Vento", "Chuva", "Respirar", "Brilhos", "Velocidade", "Relâmpago")
-    private val on = booleanArrayOf(true, false, true, true, false, false)
+    // 0 impacto, 1 vibração, 2 velocidade, 3 vento, 4 brilhos, 5 chuva
+    private val names = listOf("Impacto", "Vibração", "Velocidade", "Vento", "Brilhos", "Chuva")
+    private val on = booleanArrayOf(true, true, true, false, false, false)
     private val pills = List(6) { RectF() }
-    private var flash = 0f
-    private var nextFlash = 0L
     private val closeR = RectF()
+
+    private var hit = 0f
+    private var dir = 0f
+    private var nextHit = 0L
+    private var last = 0L
 
     private class Drop(var x: Float, var y: Float, val s: Float, val l: Float)
     private class Spark(var x: Float, var y: Float, var life: Float, val r: Float)
@@ -54,12 +57,19 @@ class MotionView(ctx: Context, shot: Bitmap, private val onClose: () -> Unit) : 
     }
 
     private fun layer(c: Canvas, b: Bitmap, ox: Float, oy: Float, z: Float, t: Long, amp: Float) {
+        if (amp <= 0f) {
+            val dx = (width - width * z) / 2f + ox
+            val dy = (height - height * z) / 2f + oy
+            dst.set(dx, dy, dx + width * z, dy + height * z)
+            c.drawBitmap(b, null, dst, paint)
+            return
+        }
         val sy = height.toFloat() / b.height
         val step = 4
         var y = 0
         while (y < b.height) {
             val hh = min(step, b.height - y)
-            val wob = if (amp > 0f) (sin(y * .018f + t * .0026f) + sin(y * .047f + t * .0019f) * .4f) * amp * (1f - y.toFloat() / b.height * .6f) else 0f
+            val wob = (sin(y * .018f + t * .0026f) + sin(y * .047f + t * .0019f) * .4f) * amp * (1f - y.toFloat() / b.height * .6f)
             val dx = (width - width * z) / 2f + ox + wob * z
             val dy = (height - height * z) / 2f + oy + y * sy * z
             src.set(0, y, b.width, y + hh)
@@ -69,22 +79,54 @@ class MotionView(ctx: Context, shot: Bitmap, private val onClose: () -> Unit) : 
         }
     }
 
+    private fun rnd() = Random.nextFloat() - .5f
+
     override fun onDraw(c: Canvas) {
         val t = SystemClock.uptimeMillis()
+        val dt = if (last == 0L) 16L else (t - last).coerceAtMost(50L)
+        last = t
         val w = width.toFloat(); val h = height.toFloat()
-        var tx = sin(t * .0009f) * .8f
-        var ty = cos(t * .0012f) * .5f
+
+        // golpes: a cada ~1 s um impacto em direção aleatória
+        if (on[0]) {
+            if (t > nextHit) { hit = 1f; dir = Random.nextFloat() * 6.2832f; nextHit = t + 800 + Random.nextLong(900) }
+            hit = max(0f, hit - dt / 320f)
+        } else hit = 0f
+        val h2 = hit * hit
+
+        var tx = sin(t * .0009f) * .5f
+        var ty = cos(t * .0012f) * .3f
         val p = ptrX
         if (p != null) { tx = p; ty = ptrY }
         cx += (tx - cx) * .08f; cy += (ty - cy) * .08f
-        val ox = cx * 14f * d; val oy = cy * 10f * d
-        val z = 1.06f + if (on[2]) sin(t * .0022f) * .018f else 0f
-        val amp = if (on[0]) 9f * d else 0f
-        c.drawColor(Color.WHITE)
-        layer(c, paper, -ox * .6f, -oy * .6f, z, t, amp)
-        layer(c, ink, ox, oy, z + .012f, t, amp)
+        val ox = cx * 10f * d; val oy = cy * 7f * d
 
-        if (on[1]) {
+        val sx = cos(dir) * h2 * 24f * d + rnd() * h2 * 8f * d
+        val sy = sin(dir) * h2 * 24f * d + rnd() * h2 * 8f * d
+        val vib = (if (on[1]) 2.2f * d else 0f) + h2 * 10f * d
+        val jx = rnd() * vib
+        val jy = rnd() * vib
+        val z = 1.06f + h2 * .09f
+        val amp = if (on[3]) 9f * d else 0f
+
+        c.drawColor(Color.WHITE)
+        layer(c, paper, -ox * .6f + sx, -oy * .6f + sy, z, t, amp)
+        layer(c, ink, ox + sx + jx, oy + sy + jy, z + .012f, t, amp)
+
+        if (on[2]) {
+            val mx = max(w, h)
+            val n = 40 + (h2 * 40f).toInt()
+            for (i in 0 until n) {
+                val a = Random.nextFloat() * 6.2832f
+                val r0 = mx * (.34f + Random.nextFloat() * .15f - h2 * .08f)
+                val r1 = r0 + mx * .4f
+                uiP.color = if (Random.nextBoolean()) 0x80000000.toInt() else 0x8CFFFFFF.toInt()
+                uiP.strokeWidth = (1f + Random.nextFloat() * 2.5f + h2 * 3f) * d
+                c.drawLine(w / 2f + cos(a) * r0, h / 2f + sin(a) * r0, w / 2f + cos(a) * r1, h / 2f + sin(a) * r1, uiP)
+            }
+        }
+
+        if (on[5]) {
             while (drops.size < 200) drops.add(Drop(Random.nextFloat() * w * 1.3f, Random.nextFloat() * h, (14 + Random.nextFloat() * 14) * d, (12 + Random.nextFloat() * 16) * d))
             for (r in drops) {
                 c.drawLine(r.x, r.y, r.x - r.l * .3f, r.y + r.l, rainP)
@@ -93,7 +135,7 @@ class MotionView(ctx: Context, shot: Bitmap, private val onClose: () -> Unit) : 
             }
         } else drops.clear()
 
-        if (on[3]) {
+        if (on[4]) {
             while (sparks.size < 40) sparks.add(Spark(Random.nextFloat() * w, Random.nextFloat() * h, Random.nextFloat(), (2 + Random.nextFloat() * 5) * d))
             for (s in sparks) {
                 s.life += .012f; s.y -= .4f * d
@@ -104,24 +146,10 @@ class MotionView(ctx: Context, shot: Bitmap, private val onClose: () -> Unit) : 
             }
         } else sparks.clear()
 
-        if (on[4]) {
-            val mx = max(w, h)
-            for (i in 0 until 50) {
-                val a = Random.nextFloat() * 6.2832f
-                val r0 = mx * (.38f + Random.nextFloat() * .15f)
-                val r1 = r0 + mx * .4f
-                uiP.color = if (Random.nextBoolean()) 0x80000000.toInt() else 0x8CFFFFFF.toInt()
-                uiP.strokeWidth = (1f + Random.nextFloat() * 2.5f) * d
-                c.drawLine(w / 2f + cos(a) * r0, h / 2f + sin(a) * r0, w / 2f + cos(a) * r1, h / 2f + sin(a) * r1, uiP)
-            }
-        }
-        if (on[5]) {
-            if (t > nextFlash) { flash = 1f; nextFlash = t + 4000 + Random.nextLong(3000) }
-            if (flash > 0f) {
-                uiP.color = Color.argb((flash * 215).toInt().coerceIn(0, 255), 255, 255, 255)
-                c.drawRect(0f, 0f, w, h, uiP)
-                flash -= .06f
-            }
+        // flash branco no instante do golpe
+        if (hit > .85f) {
+            uiP.color = Color.argb((((hit - .85f) / .15f) * 150).toInt().coerceIn(0, 255), 255, 255, 255)
+            c.drawRect(0f, 0f, w, h, uiP)
         }
 
         // botão de fechar
@@ -133,7 +161,7 @@ class MotionView(ctx: Context, shot: Bitmap, private val onClose: () -> Unit) : 
         c.drawLine(ccx - r * .4f, ccy - r * .4f, ccx + r * .4f, ccy + r * .4f, uiP)
         c.drawLine(ccx + r * .4f, ccy - r * .4f, ccx - r * .4f, ccy + r * .4f, uiP)
 
-        // chips de efeitos
+        // chips de efeitos (2 fileiras de 3)
         val pw = 100f * d; val ph = 38f * d; val gap = 8f * d
         val x0 = (w - (pw * 3 + gap * 2)) / 2f
         for (i in 0 until 6) {
