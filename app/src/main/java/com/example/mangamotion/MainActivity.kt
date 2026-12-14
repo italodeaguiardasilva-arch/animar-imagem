@@ -8,20 +8,16 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.view.Gravity
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
-import android.widget.Toast
+import android.widget.*
 
 class MainActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(60, 60, 60, 60) }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 48, 48, 48) }
         box.addView(TextView(this).apply {
-            text = "Ative o botão flutuante, abra seu leitor de mangá e toque no ✨ para dar vida ao painel. Segure o ✨ para ligar o modo automático."
-            textSize = 16f; gravity = Gravity.CENTER
+            text = "Ative o botão flutuante, abra seu leitor de mangá e toque no ✨. O painel ganha movimento de luta na hora: impacto, tremor, linhas de velocidade e vibração. Grátis, sem internet."
+            textSize = 16f
         })
         box.addView(Button(this).apply { text = "Ativar botão flutuante"; setOnClickListener { start() } })
         setContentView(box)
